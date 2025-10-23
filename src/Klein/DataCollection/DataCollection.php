@@ -351,9 +351,9 @@ class DataCollection implements IteratorAggregate, ArrayAccess, Countable
      * IteratorAggregate interface required method
      *
      * @see \IteratorAggregate::getIterator()
-     * @return ArrayIterator
+     * @return \Traversable
      */
-    public function getIterator()
+    public function getIterator(): \Traversable
     {
         return new ArrayIterator($this->attributes);
     }
@@ -365,12 +365,12 @@ class DataCollection implements IteratorAggregate, ArrayAccess, Countable
      *
      * @see \ArrayAccess::offsetGet()
      * @see get()
-     * @param string $key   The name of the parameter to return
+     * @param mixed $key   The name of the parameter to return
      * @return mixed
      */
-    public function offsetGet($key)
+    public function offsetGet(mixed $key): mixed
     {
-        return $this->get($key);
+        return $this->get((string)$key);
     }
 
     /**
@@ -380,13 +380,13 @@ class DataCollection implements IteratorAggregate, ArrayAccess, Countable
      *
      * @see \ArrayAccess::offsetSet()
      * @see set()
-     * @param string $key   The name of the parameter to set
-     * @param mixed  $value The value of the parameter to set
+     * @param mixed $key   The name of the parameter to set
+     * @param mixed $value The value of the parameter to set
      * @return void
      */
-    public function offsetSet($key, $value)
+    public function offsetSet(mixed $key, mixed $value): void
     {
-        $this->set($key, $value);
+        $this->set((string)$key, $value);
     }
 
     /**
@@ -396,12 +396,12 @@ class DataCollection implements IteratorAggregate, ArrayAccess, Countable
      *
      * @see \ArrayAccess::offsetExists()
      * @see exists()
-     * @param string $key   The name of the parameter
-     * @return boolean
+     * @param mixed $key   The name of the parameter
+     * @return bool
      */
-    public function offsetExists($key)
+    public function offsetExists(mixed $key): bool
     {
-        return $this->exists($key);
+        return $this->exists((string)$key);
     }
 
     /**
@@ -411,12 +411,12 @@ class DataCollection implements IteratorAggregate, ArrayAccess, Countable
      *
      * @see \ArrayAccess::offsetUnset()
      * @see remove()
-     * @param string $key   The name of the parameter
+     * @param mixed $key   The name of the parameter
      * @return void
      */
-    public function offsetUnset($key)
+    public function offsetUnset(mixed $key): void
     {
-        $this->remove($key);
+        $this->remove((string)$key);
     }
 
     /**
@@ -428,7 +428,7 @@ class DataCollection implements IteratorAggregate, ArrayAccess, Countable
      * @see \Countable::count()
      * @return int
      */
-    public function count()
+    public function count(): int
     {
         return count($this->attributes);
     }

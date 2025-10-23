@@ -84,7 +84,7 @@ class Validator
             return $str === null || $str === '';
         };
         static::$methods['len'] = function ($str, $min, $max = null) {
-            $len = strlen($str);
+            $len = strlen((string)$str);
             return null === $max ? $len === $min : $len >= $min && $len <= $max;
         };
         static::$methods['int'] = function ($str) {
@@ -193,7 +193,8 @@ class Validator
         if (false === $this->err) {
             return $result;
         } elseif (false === $result) {
-            throw new ValidationException($this->err);
+            $msg = $this->err ?? 'Validation failed.';
+            throw new ValidationException($msg);
         }
 
         return $this;
