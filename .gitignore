@@ -1,3 +1,6 @@
+.*
+!.gitignore
+!.github/
 # Composer
 composer.lock
 vendor/
@@ -7,3 +10,13 @@ docs/
 
 # Auto-generated code coverage report
 report/
+/.phpunit.cache/
+/.phpunit.result.cache
+/coverage.clover
+/cache/
+/Benchmarks/
+/hide/*
+/hide/
+
+composer.phar
+.idea/

@@ -1,13 +1,17 @@
 <?php
+
 /**
  * Klein (klein.php) - A fast & flexible router for PHP
  *
- * @author      Chris O'Hara <cohara87@gmail.com>
- * @author      Trevor Suarez (Rican7) (contributor and v2 refactorer)
+ * @author          Chris O'Hara <cohara87@gmail.com>
+ * @author          Trevor Suarez (Rican7) (contributor and v2 refactorer)
+ * @author          Domenico Lupinetti (Ostico <ostico@gmail.com>) (contributor and v3 refactorer)
  * @copyright   (c) Chris O'Hara
- * @link        https://github.com/klein/klein.php
- * @license     MIT
+ * @link            https://github.com/klein/klein.php
+ * @license         MIT
  */
+
+declare(strict_types=1);
 
 namespace Klein\Exceptions;
 
@@ -30,21 +34,21 @@ class DispatchHaltedException extends RuntimeException implements KleinException
      *
      * @type int
      */
-    const SKIP_THIS = 1;
+    public const int SKIP_THIS = 1;
 
     /**
      * Skip the next match/callback
      *
      * @type int
      */
-    const SKIP_NEXT = 2;
+    public const int SKIP_NEXT = 2;
 
     /**
      * Skip the rest of the matches
      *
      * @type int
      */
-    const SKIP_REMAINING = 0;
+    public const int SKIP_REMAINING = 0;
 
 
     /**
@@ -56,7 +60,7 @@ class DispatchHaltedException extends RuntimeException implements KleinException
      *
      * @type int
      */
-    protected $number_of_skips = 1;
+    protected int $numberOfSkips = 1;
 
 
     /**
@@ -68,20 +72,21 @@ class DispatchHaltedException extends RuntimeException implements KleinException
      *
      * @return int
      */
-    public function getNumberOfSkips()
+    public function getNumberOfSkips(): int
     {
-        return $this->number_of_skips;
+        return $this->numberOfSkips;
     }
 
     /**
      * Sets the number of matches to skip on a "next" skip
      *
-     * @param int $number_of_skips
+     * @param int $numberOfSkips
+     *
      * @return DispatchHaltedException
      */
-    public function setNumberOfSkips($number_of_skips)
+    public function setNumberOfSkips(int $numberOfSkips): DispatchHaltedException
     {
-        $this->number_of_skips = (int) $number_of_skips;
+        $this->numberOfSkips = $numberOfSkips;
 
         return $this;
     }

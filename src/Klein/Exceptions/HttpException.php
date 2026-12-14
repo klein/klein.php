@@ -2,12 +2,15 @@
 /**
  * Klein (klein.php) - A fast & flexible router for PHP
  *
- * @author      Chris O'Hara <cohara87@gmail.com>
- * @author      Trevor Suarez (Rican7) (contributor and v2 refactorer)
+ * @author          Chris O'Hara <cohara87@gmail.com>
+ * @author          Trevor Suarez (Rican7) (contributor and v2 refactorer)
+ * @author          Domenico Lupinetti (Ostico <ostico@gmail.com>) (contributor and v3 refactorer)
  * @copyright   (c) Chris O'Hara
- * @link        https://github.com/klein/klein.php
- * @license     MIT
+ * @link            https://github.com/klein/klein.php
+ * @license         MIT
  */
+
+declare(strict_types=1);
 
 namespace Klein\Exceptions;
 
@@ -29,10 +32,11 @@ class HttpException extends RuntimeException implements HttpExceptionInterface
      * Create an HTTP exception from nothing but an HTTP code
      *
      * @param int $code
+     *
      * @return HttpException
      */
-    public static function createFromCode($code)
+    public static function createFromCode(int $code): HttpException
     {
-        return new static(null, (int) $code);
+        return new self('', $code);
     }
 }

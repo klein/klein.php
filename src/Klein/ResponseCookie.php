@@ -2,12 +2,15 @@
 /**
  * Klein (klein.php) - A fast & flexible router for PHP
  *
- * @author      Chris O'Hara <cohara87@gmail.com>
- * @author      Trevor Suarez (Rican7) (contributor and v2 refactorer)
+ * @author          Chris O'Hara <cohara87@gmail.com>
+ * @author          Trevor Suarez (Rican7) (contributor and v2 refactorer)
+ * @author          Domenico Lupinetti (Ostico <ostico@gmail.com>) (contributor and v3 refactorer)
  * @copyright   (c) Chris O'Hara
- * @link        https://github.com/klein/klein.php
- * @license     MIT
+ * @link            https://github.com/klein/klein.php
+ * @license         MIT
  */
+
+declare(strict_types=1);
 
 namespace Klein;
 
@@ -28,14 +31,14 @@ class ResponseCookie
      *
      * @type string
      */
-    protected $name;
+    protected string $name;
 
     /**
      * The string "value" of the cookie
      *
      * @type string
      */
-    protected $value;
+    protected string $value = '';
 
     /**
      * The date/time that the cookie should expire
@@ -44,7 +47,7 @@ class ResponseCookie
      *
      * @type int
      */
-    protected $expire;
+    protected int $expire = 0;
 
     /**
      * The path on the server that the cookie will
@@ -52,14 +55,14 @@ class ResponseCookie
      *
      * @type string
      */
-    protected $path;
+    protected string $path;
 
     /**
      * The domain that the cookie is available to
      *
      * @type string
      */
-    protected $domain;
+    protected string $domain;
 
     /**
      * Whether the cookie should only be transferred
@@ -67,7 +70,7 @@ class ResponseCookie
      *
      * @type boolean
      */
-    protected $secure;
+    protected bool $secure;
 
     /**
      * Whether the cookie will be available through HTTP
@@ -76,7 +79,16 @@ class ResponseCookie
      *
      * @type boolean
      */
-    protected $http_only;
+    protected bool $http_only;
+
+    /**
+     * The SameSite attribute of the cookie ("Lax", "Strict" or "None")
+     *
+     * An empty string sends no SameSite attribute, so the browser applies its own default.
+     *
+     * @type string
+     */
+    protected string $same_site;
 
 
     /**
@@ -86,31 +98,34 @@ class ResponseCookie
     /**
      * Constructor
      *
-     * @param string  $name         The name of the cookie
-     * @param string  $value        The value to set the cookie with
-     * @param int     $expire       The time that the cookie should expire
-     * @param string  $path         The path of which to restrict the cookie
-     * @param string  $domain       The domain of which to restrict the cookie
-     * @param boolean $secure       Flag of whether the cookie should only be sent over a HTTPS connection
-     * @param boolean $http_only    Flag of whether the cookie should only be accessible over the HTTP protocol
+     * @param string $name The name of the cookie
+     * @param string|null $value The value to set the cookie with
+     * @param int|null $expire The time that the cookie should expire
+     * @param string|null $path The path of which to restrict the cookie
+     * @param string|null $domain The domain of which to restrict the cookie
+     * @param boolean $secure Flag of whether the cookie should only be sent over a HTTPS connection
+     * @param boolean $http_only Flag of whether the cookie should only be accessible over the HTTP protocol
+     * @param string $same_site The SameSite attribute ("Lax", "Strict", "None"), or "" to send none
      */
     public function __construct(
-        $name,
-        $value = null,
-        $expire = null,
-        $path = null,
-        $domain = null,
-        $secure = false,
-        $http_only = false
+        string $name,
+        ?string $value = null,
+        ?int $expire = null,
+        ?string $path = null,
+        ?string $domain = null,
+        ?bool $secure = false,
+        bool $http_only = false,
+        string $same_site = 'Lax'
     ) {
         // Initialize our properties
         $this->setName($name);
-        $this->setValue($value);
-        $this->setExpire($expire);
-        $this->setPath($path);
-        $this->setDomain($domain);
-        $this->setSecure($secure);
+        $this->setValue($value ?? '');
+        $this->setExpire($expire ?? 0);
+        $this->setPath($path ?? '');
+        $this->setDomain($domain ?? '');
+        $this->setSecure($secure ?? false);
         $this->setHttpOnly($http_only);
+        $this->setSameSite($same_site);
     }
 
     /**
@@ -118,7 +133,7 @@ class ResponseCookie
      *
      * @return string
      */
-    public function getName()
+    public function getName(): string
     {
         return $this->name;
     }
@@ -127,11 +142,12 @@ class ResponseCookie
      * Sets the cookie's name
      *
      * @param string $name
-     * @return ResponseCookie
+     *
+     * @return static
      */
-    public function setName($name)
+    public function setName(string $name): static
     {
-        $this->name = (string) $name;
+        $this->name = $name;
 
         return $this;
     }
@@ -141,7 +157,7 @@ class ResponseCookie
      *
      * @return string
      */
-    public function getValue()
+    public function getValue(): string
     {
         return $this->value;
     }
@@ -150,15 +166,12 @@ class ResponseCookie
      * Sets the cookie's value
      *
      * @param string $value
-     * @return ResponseCookie
+     *
+     * @return static
      */
-    public function setValue($value)
+    public function setValue(string $value): static
     {
-        if (null !== $value) {
-            $this->value = (string) $value;
-        } else {
-            $this->value = $value;
-        }
+        $this->value = $value;
 
         return $this;
     }
@@ -168,7 +181,7 @@ class ResponseCookie
      *
      * @return int
      */
-    public function getExpire()
+    public function getExpire(): int
     {
         return $this->expire;
     }
@@ -180,15 +193,12 @@ class ResponseCookie
      * representing a Unix timestamp
      *
      * @param int $expire
-     * @return ResponseCookie
+     *
+     * @return static
      */
-    public function setExpire($expire)
+    public function setExpire(int $expire): static
     {
-        if (null !== $expire) {
-            $this->expire = (int) $expire;
-        } else {
-            $this->expire = $expire;
-        }
+        $this->expire = $expire;
 
         return $this;
     }
@@ -198,7 +208,7 @@ class ResponseCookie
      *
      * @return string
      */
-    public function getPath()
+    public function getPath(): string
     {
         return $this->path;
     }
@@ -207,15 +217,12 @@ class ResponseCookie
      * Sets the cookie's path
      *
      * @param string $path
-     * @return ResponseCookie
+     *
+     * @return static
      */
-    public function setPath($path)
+    public function setPath(string $path): static
     {
-        if (null !== $path) {
-            $this->path = (string) $path;
-        } else {
-            $this->path = $path;
-        }
+        $this->path = $path;
 
         return $this;
     }
@@ -225,7 +232,7 @@ class ResponseCookie
      *
      * @return string
      */
-    public function getDomain()
+    public function getDomain(): string
     {
         return $this->domain;
     }
@@ -234,15 +241,12 @@ class ResponseCookie
      * Sets the cookie's domain
      *
      * @param string $domain
-     * @return ResponseCookie
+     *
+     * @return static
      */
-    public function setDomain($domain)
+    public function setDomain(string $domain): static
     {
-        if (null !== $domain) {
-            $this->domain = (string) $domain;
-        } else {
-            $this->domain = $domain;
-        }
+        $this->domain = $domain;
 
         return $this;
     }
@@ -252,7 +256,7 @@ class ResponseCookie
      *
      * @return boolean
      */
-    public function getSecure()
+    public function getSecure(): bool
     {
         return $this->secure;
     }
@@ -261,11 +265,12 @@ class ResponseCookie
      * Sets the cookie's secure only flag
      *
      * @param boolean $secure
-     * @return ResponseCookie
+     *
+     * @return static
      */
-    public function setSecure($secure)
+    public function setSecure(bool $secure): static
     {
-        $this->secure = (boolean) $secure;
+        $this->secure = $secure;
 
         return $this;
     }
@@ -275,7 +280,7 @@ class ResponseCookie
      *
      * @return boolean
      */
-    public function getHttpOnly()
+    public function getHttpOnly(): bool
     {
         return $this->http_only;
     }
@@ -284,11 +289,38 @@ class ResponseCookie
      * Sets the cookie's HTTP only flag
      *
      * @param boolean $http_only
-     * @return ResponseCookie
+     *
+     * @return static
      */
-    public function setHttpOnly($http_only)
+    public function setHttpOnly(bool $http_only): static
     {
-        $this->http_only = (boolean) $http_only;
+        $this->http_only = $http_only;
+
+        return $this;
+    }
+
+    /**
+     * Gets the cookie's SameSite attribute
+     *
+     * @return string
+     */
+    public function getSameSite(): string
+    {
+        return $this->same_site;
+    }
+
+    /**
+     * Sets the cookie's SameSite attribute
+     *
+     * Browsers reject a "None" cookie that is not also secure.
+     *
+     * @param string $same_site "Lax", "Strict", "None", or "" to send no attribute
+     *
+     * @return static
+     */
+    public function setSameSite(string $same_site): static
+    {
+        $this->same_site = $same_site;
 
         return $this;
     }

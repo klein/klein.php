@@ -1,5 +1,38 @@
 # Klein Upgrade Guide
 
+## 3.1.0 to 3.2.0
+
+### Behavior Changes
+
+- The execution order of the route callbacks is no more guaranteed to be the same as the order in which they were registered when mixing catch all routes and routes with specified paths.
+  - The `HeaderDataCollection` class now uses `ucwords()` sanitization
+     Underscores are not allowed in the header field names since 
+     nginx and Apache will silently drop HTTP headers with underscores 
+     (which are perfectly valid, according to the HTTP standard). 
+     This is done to prevent ambiguities when mapping headers to CGI variables, 
+     as both dashes and underscores are mapped to underscores during that process.
+  - Fields are now case-sensitive.
+      
+    Ex: 
+```shell
+    curl -H 'content-TOP: FooBar' -H 'content-type: application/json' https://localhost
+    [
+        'Host' => 'localhost',
+        'User-Agent' => 'curl/8.5.0',
+        'Accept' => '*/*',
+        'content-TOP' => 'Fake',
+        'content-type' => 'application/json',
+    ] => 
+    HeaderDataCollection::get('content-TOP') => NULL
+    HeaderDataCollection::get('content-type') => NULL
+    HeaderDataCollection::get('Content-Top') => 'FooBar'
+    HeaderDataCollection::get('Content-Type') => 'application/json'
+```
+
+### Breaking Changes
+
+- Renamed `Request::method` to `Request::httpMethod` to allow the Klein library to be mocked with PHPUnit >= 12
+  - Because of PHPUnit decision to not allow methods named "method" to be mocked (it throws an Exception), we must introduce a big breaking change: https://github.com/sebastianbergmann/phpunit/issues/5415
 
 ## 2.1.1 to 2.1.2
 

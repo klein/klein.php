@@ -1,0 +1,26 @@
+{
+    "$schema": "vendor/infection/infection/resources/schema.json",
+    // Mutation testing for klein.php.
+    // Local: ./vendor/bin/infection --threads=max (needs Xdebug or PCOV for coverage)
+    // CI:    .github/workflows/tests.yml, job "mutation"
+    "source": {
+        "directories": [
+            "src"
+        ]
+    },
+    "timeout": 30,
+    "logs": {
+        // report/ is git-ignored
+        "text": "report/infection/infection.log",
+        "html": "report/infection/infection.html",
+        "summary": "report/infection/summary.log",
+        "json": "report/infection/infection.json"
+    },
+    "tmpDir": "report/infection/tmp",
+    "phpUnit": {
+        "configDir": "."
+    },
+    "mutators": {
+        "@default": true
+    }
+}

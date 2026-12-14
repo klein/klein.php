@@ -1,16 +1,37 @@
+> [!IMPORTANT]
+> **This repository has moved to [matecat/jagua](https://github.com/matecat/jagua).**
+> Version 4.0 and later are published as [`matecat/jagua`](https://packagist.org/packages/matecat/jagua)
+> (namespace `Matecat\Jagua\`). This repository is archived and read-only; `matecat/klein` 3.x stays
+> installable from Packagist. See the [upgrade guide](https://github.com/matecat/jagua/blob/master/UPGRADING.md).
+
+
 # Klein.php
 
-[![Build Status](https://travis-ci.org/klein/klein.php.png?branch=master)](https://travis-ci.org/klein/klein.php)
+[![Tests](https://github.com/matecat/klein.php/actions/workflows/tests.yml/badge.svg?branch=master)](https://github.com/matecat/klein.php/actions/workflows/tests.yml)
+[![license](https://img.shields.io/github/license/matecat/klein.php.svg)]()
+[![Packagist](https://img.shields.io/packagist/v/matecat/klein.svg)]()
+[![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=matecat_klein.php&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=matecat_klein.php)
+[![Coverage](https://sonarcloud.io/api/project_badges/measure?project=matecat_klein.php&metric=coverage)](https://sonarcloud.io/summary/new_code?id=matecat_klein.php)
+[![Reliability Rating](https://sonarcloud.io/api/project_badges/measure?project=matecat_klein.php&metric=reliability_rating)](https://sonarcloud.io/summary/new_code?id=matecat_klein.php)
+[![Maintainability Rating](https://sonarcloud.io/api/project_badges/measure?project=matecat_klein.php&metric=sqale_rating)](https://sonarcloud.io/summary/new_code?id=matecat_klein.php)
 
-**klein.php** is a fast & flexible router for PHP 5.3+
+**klein.php** is a fast & flexible router for PHP
+**klein.php** is a fast & flexible router for PHP
 
 * Flexible regular expression routing (inspired by [Sinatra](http://www.sinatrarb.com/))
 * A set of [boilerplate methods](#api) for rapidly building web apps
-* Almost no overhead => [2500+ requests/second](https://gist.github.com/878833)
+* Almost no overhead => [Benchmarks](BENCHMARKS.md)
+  * Benchmark framework: https://github.com/follestad/php-router-benchmark
+
+## Overview
+
+This repository is a fork of the original project, created to restore active maintenance and modernize the codebase.
+We use this library in production and have committed to keeping it up to date and compatible with current PHP versions.
+The primary goal of this fork is to enable and support PHP 8.3 while preserving the original project's spirit and API where possible.
 
 ## Getting started
 
-1. PHP 5.3.x is required
+1. PHP >= 8.3 is required
 2. Install Klein using [Composer](#composer-installation) (recommended) or manually
 3. Setup [URL rewriting](https://gist.github.com/874000) so that all requests are handled by **index.php**
 4. (Optional) Throw in some [APC](http://pecl.php.net/package/APC) for good measure
@@ -41,7 +62,7 @@ $klein->dispatch();
 *Example 1* - Respond to all requests
 
 ```php
-$klein->respond(function () {
+$klein->respond(callback: function () {
     return 'All the things';
 });
 ```
@@ -49,7 +70,7 @@ $klein->respond(function () {
 *Example 2* - Named parameters
 
 ```php
-$klein->respond('/[:name]', function ($request) {
+$klein->respond(path: '/[:name]', callback: function ($request) {
     return 'Hello ' . $request->name;
 });
 ```
@@ -57,7 +78,7 @@ $klein->respond('/[:name]', function ($request) {
 *Example 3* - [So RESTful](http://bit.ly/g93B1s)
 
 ```php
-$klein->respond('GET', '/posts', $callback);
+$klein->respond(method: 'GET', path: '/posts', callback: $callback);
 $klein->respond('POST', '/posts', $callback);
 $klein->respond('PUT', '/posts/[i:id]', $callback);
 $klein->respond('DELETE', '/posts/[i:id]', $callback);
@@ -67,7 +88,7 @@ $klein->respond('OPTIONS', null, $callback);
 $klein->respond(array('POST','GET'), $route, $callback);
 
 // Or you might want to handle the requests in the same place
-$klein->respond('/posts/[create|edit:action]?/[i:id]?', function ($request, $response) {
+$klein->respond(path: '/posts/[create|edit:action]?/[i:id]?', callback: function ($request, $response) {
     switch ($request->action) {
         //
     }
@@ -77,7 +98,7 @@ $klein->respond('/posts/[create|edit:action]?/[i:id]?', function ($request, $res
 *Example 4* - Sending objects / files
 
 ```php
-$klein->respond(function ($request, $response, $service) {
+$klein->respond(callback: function ($request, $response, $service) {
     $service->xml = function ($object) {
         // Custom xml output function
     }
@@ -86,13 +107,13 @@ $klein->respond(function ($request, $response, $service) {
     }
 });
 
-$klein->respond('/report.[xml|csv|json:format]?', function ($request, $response, $service) {
+$klein->respond(path: '/report.[xml|csv|json:format]?', callback: function ($request, $response, $service) {
     // Get the format or fallback to JSON as the default
     $send = $request->param('format', 'json');
     $response->$send($report);
 });
 
-$klein->respond('/report/latest', function ($request, $response, $service) {
+$klein->respond(path: '/report/latest', callback: function ($request, $response, $service) {
     $response->file('/tmp/cached_report.zip');
 });
 ```
@@ -100,7 +121,7 @@ $klein->respond('/report/latest', function ($request, $response, $service) {
 *Example 5* - All together
 
 ```php
-$klein->respond(function ($request, $response, $service, $app) use ($klein) {
+$klein->respond(callback: function ($request, $response, $service, $app) use ($klein) {
     // Handle exceptions => flash the message and redirect to the referrer
     $klein->onError(function ($klein, $err_msg) {
         $klein->service()->flash($err_msg);
@@ -176,7 +197,7 @@ first use.
 
 ``` php
 <?php
-$klein->respond(function ($request, $response, $service, $app) {
+$klein->respond(callback: function ($request, $response, $service, $app) {
     $app->register('lazyDb', function() {
         $db = new stdClass();
         $db->name = 'foo';
@@ -251,9 +272,9 @@ authentication or view layouts. e.g. as a basic example, the following
 code will wrap other routes with a header and footer
 
 ```php
-$klein->respond('*', function ($request, $response, $service) { $service->render('header.phtml'); });
+$klein->respond(path: '*', callback: function ($request, $response, $service) { $service->render('header.phtml'); });
 //other routes
-$klein->respond('*', function ($request, $response, $service) { $service->render('footer.phtml'); });
+$klein->respond(path: '*', callback: function ($request, $response, $service) { $service->render('footer.phtml'); });
 ```
 
 Routes automatically match the entire request URI. If you need to match
@@ -262,10 +283,10 @@ negate a route, use the `!` operator
 
 ```php
 // Match all requests that end with '.json' or '.csv'
-$klein->respond('@\.(json|csv)$', ...
+$klein->respond(path: '@\.(json|csv)$', ...
 
 // Match all requests that _don't_ start with /admin
-$klein->respond('!@^/admin/', ...
+$klein->respond(path: '!@^/admin/', ...
 ```
 
 ## Views
@@ -359,7 +380,7 @@ $service->
     startSession()                                  // Start a session and return its ID
     flash($msg, $type = 'info', $params = array()   // Set a flash message
     flashes($type = null)                           // Retrieve and clears all flashes of $type
-    markdown($str, $args, ...)                      // Return a string formatted with markdown
+    markdown($str, $args)                           // Return a string formatted with markdown
     escape($str)                                    // Escape a string
     refresh()                                       // Redirect to the current URL
     back()                                          // Redirect to the referer
@@ -424,6 +445,7 @@ See the [wiki](https://github.com/klein/klein.php/wiki) for more information
 
 ## Contributors
 
+- [Domenico Lupinetti](https://github.com/Ostico)
 - [Trevor N. Suarez](https://github.com/Rican7)
 
 ## License

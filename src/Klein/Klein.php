@@ -2,25 +2,33 @@
 /**
  * Klein (klein.php) - A fast & flexible router for PHP
  *
- * @author      Chris O'Hara <cohara87@gmail.com>
- * @author      Trevor Suarez (Rican7) (contributor and v2 refactorer)
+ * @author          Chris O'Hara <cohara87@gmail.com>
+ * @author          Trevor Suarez (Rican7) (contributor and v2 refactorer)
+ * @author          Domenico Lupinetti (Ostico <ostico@gmail.com>) (contributor and v3 refactorer)
  * @copyright   (c) Chris O'Hara
- * @link        https://github.com/klein/klein.php
- * @license     MIT
+ * @link            https://github.com/klein/klein.php
+ * @license         MIT
  */
+
+declare(strict_types=1);
 
 namespace Klein;
 
-use Exception;
 use Klein\DataCollection\RouteCollection;
 use Klein\Exceptions\DispatchHaltedException;
 use Klein\Exceptions\HttpException;
 use Klein\Exceptions\HttpExceptionInterface;
+use Klein\Exceptions\InvalidCallableException;
 use Klein\Exceptions\LockedResponseException;
-use Klein\Exceptions\RegularExpressionCompilationException;
 use Klein\Exceptions\RoutePathCompilationException;
 use Klein\Exceptions\UnhandledException;
+use Klein\Routes\Route;
+use Klein\Routes\RouteFactory;
+use Klein\Routes\RouteRegexCompiler;
+use Klein\Tree\RadixRouteIndex;
+use InvalidArgumentException;
 use OutOfBoundsException;
+use RuntimeException;
 use SplQueue;
 use SplStack;
 use Throwable;
@@ -38,27 +46,13 @@ class Klein
      */
 
     /**
-     * The regular expression used to compile and match URL's
-     *
-     * @type string
-     */
-    const ROUTE_COMPILE_REGEX = '`(\\\?(?:/|\.|))(?:\[([^:\]]*)(?::([^:\]]*))?\])(\?|)`';
-
-    /**
-     * The regular expression used to escape the non-named param section of a route URL
-     *
-     * @type string
-     */
-    const ROUTE_ESCAPE_REGEX = '`(?<=^|\])[^\]\[\?]+?(?=\[|$)`';
-
-    /**
      * Dispatch route output handling
      *
      * Don't capture anything. Behave as normal.
      *
      * @type int
      */
-    const DISPATCH_NO_CAPTURE = 0;
+    public const int DISPATCH_NO_CAPTURE = 0;
 
     /**
      * Dispatch route output handling
@@ -67,7 +61,7 @@ class Klein
      *
      * @type int
      */
-    const DISPATCH_CAPTURE_AND_RETURN = 1;
+    public const int DISPATCH_CAPTURE_AND_RETURN = 1;
 
     /**
      * Dispatch route output handling
@@ -76,7 +70,7 @@ class Klein
      *
      * @type int
      */
-    const DISPATCH_CAPTURE_AND_REPLACE = 2;
+    public const int DISPATCH_CAPTURE_AND_REPLACE = 2;
 
     /**
      * Dispatch route output handling
@@ -85,7 +79,7 @@ class Klein
      *
      * @type int
      */
-    const DISPATCH_CAPTURE_AND_PREPEND = 3;
+    public const int DISPATCH_CAPTURE_AND_PREPEND = 3;
 
     /**
      * Dispatch route output handling
@@ -94,7 +88,7 @@ class Klein
      *
      * @type int
      */
-    const DISPATCH_CAPTURE_AND_APPEND = 4;
+    public const int DISPATCH_CAPTURE_AND_APPEND = 4;
 
 
     /**
@@ -102,69 +96,47 @@ class Klein
      */
 
     /**
-     * The types to detect in a defined match "block"
-     *
-     * Examples of these blocks are as follows:
-     *
-     * - integer:       '[i:id]'
-     * - alphanumeric:  '[a:username]'
-     * - hexadecimal:   '[h:color]'
-     * - slug:          '[s:article]'
-     *
-     * @type array
-     */
-    protected $match_types = array(
-        'i'  => '[0-9]++',
-        'a'  => '[0-9A-Za-z]++',
-        'h'  => '[0-9A-Fa-f]++',
-        's'  => '[0-9A-Za-z-_]++',
-        '*'  => '.+?',
-        '**' => '.++',
-        ''   => '[^/]+?'
-    );
-
-    /**
      * Collection of the routes to match on dispatch
      *
      * @type RouteCollection
      */
-    protected $routes;
+    private RouteCollection $routes;
 
     /**
      * The Route factory object responsible for creating Route instances
      *
      * @type AbstractRouteFactory
      */
-    protected $route_factory;
+    private AbstractRouteFactory $routeFactory;
 
     /**
      * A stack of error callback callables
      *
-     * @type SplStack
+     * @var SplStack<callable|string>
      */
-    protected $error_callbacks;
+    private SplStack $errorCallbacks;
 
     /**
      * A stack of HTTP error callback callables
      *
-     * @type SplStack
+     * @var SplStack<callable>
      */
-    protected $http_error_callbacks;
+    private SplStack $httpErrorCallbacks;
 
     /**
      * A queue of callbacks to call after processing the dispatch loop
      * and before the response is sent
      *
-     * @type SplQueue
+     * @var SplQueue<callable|string>
      */
-    protected $after_filter_callbacks;
+    private SplQueue $afterFilterCallbacks;
 
     /**
      * The output buffer level used by the dispatch process
      *
      * @type int
      */
-    private $output_buffer_level;
+    private int $outputBufferLevel;
 
 
     /**
@@ -176,29 +148,41 @@ class Klein
      *
      * @type Request
      */
-    protected $request;
+    private Request $request;
 
     /**
      * The Response object passed to each matched route
      *
      * @type AbstractResponse
      */
-    protected $response;
+    private AbstractResponse $response;
 
     /**
      * The service provider object passed to each matched route
      *
      * @type ServiceProvider
      */
-    protected $service;
+    private ServiceProvider $service;
 
     /**
      * A generic variable passed to each matched route
      *
      * @type mixed
      */
-    protected $app;
+    private mixed $app;
 
+    private RadixRouteIndex $radixRouteIndex;
+
+    /**
+     * Registration order (insertion sequence) of each route, keyed by
+     * spl_object_hash(). Matched routes are dispatched in this order so that a
+     * catch-all respond() registered before concrete routes still runs first —
+     * the original klein.php behaviour. The radix index alone surfaces concrete
+     * (tree) routes before catch-alls, which would otherwise invert the order.
+     *
+     * @var array<string, int>
+     */
+    private array $routeRegistrationOrder = [];
 
     /**
      * Methods
@@ -210,34 +194,38 @@ class Klein
      * Create a new Klein instance with optionally injected dependencies
      * This DI allows for easy testing, object mocking, or class extension
      *
-     * @param ServiceProvider $service              Service provider object responsible for utilitarian behaviors
-     * @param mixed $app                            An object passed to each route callback, defaults to an App instance
-     * @param RouteCollection $routes               Collection object responsible for containing all route instances
-     * @param AbstractRouteFactory $route_factory   A factory class responsible for creating Route instances
+     * @param ServiceProvider|null $service Service provider object responsible for utilitarian behaviors
+     * @param App|null $app An object passed to each route callback, defaults to an App instance
+     * @param RouteCollection|null $routes Collection object responsible for containing all route instances
+     * @param AbstractRouteFactory|null $routeFactory A factory class responsible for creating Route instances
+     * @throws InvalidArgumentException
      */
     public function __construct(
-        ServiceProvider $service = null,
-        $app = null,
-        RouteCollection $routes = null,
-        AbstractRouteFactory $route_factory = null
+        ?ServiceProvider $service = null,
+        ?App $app = null,
+        ?RouteCollection $routes = null,
+        ?AbstractRouteFactory $routeFactory = null,
+        ?RadixRouteIndex $radixRouteIndex = null,
     ) {
-        // Instanciate and fall back to defaults
-        $this->service       = $service       ?: new ServiceProvider();
-        $this->app           = $app           ?: new App();
-        $this->routes        = $routes        ?: new RouteCollection();
-        $this->route_factory = $route_factory ?: new RouteFactory();
+        // Instantiate and fall back to defaults
+        $this->service = $service ?: new ServiceProvider();
+        $this->app = $app ?: new App();
+        $this->routes = $routes ?: new RouteCollection();
+        $this->routeFactory = $routeFactory ?: new RouteFactory();
 
-        $this->error_callbacks = new SplStack();
-        $this->http_error_callbacks = new SplStack();
-        $this->after_filter_callbacks = new SplQueue();
+        $this->errorCallbacks = new SplStack();
+        $this->httpErrorCallbacks = new SplStack();
+        $this->afterFilterCallbacks = new SplQueue();
+
+        $this->radixRouteIndex = $radixRouteIndex ?: new RadixRouteIndex();
     }
 
     /**
-     * Returns the routes object
+     * Returns the route's collection object
      *
      * @return RouteCollection
      */
-    public function routes()
+    public function routes(): RouteCollection
     {
         return $this->routes;
     }
@@ -247,7 +235,7 @@ class Klein
      *
      * @return Request
      */
-    public function request()
+    public function request(): Request
     {
         return $this->request;
     }
@@ -255,9 +243,9 @@ class Klein
     /**
      * Returns the response object
      *
-     * @return Response
+     * @return AbstractResponse
      */
-    public function response()
+    public function response(): AbstractResponse
     {
         return $this->response;
     }
@@ -267,7 +255,7 @@ class Klein
      *
      * @return ServiceProvider
      */
-    public function service()
+    public function service(): ServiceProvider
     {
         return $this->service;
     }
@@ -275,40 +263,11 @@ class Klein
     /**
      * Returns the app object
      *
-     * @return mixed
+     * @return App
      */
-    public function app()
+    public function app(): App
     {
         return $this->app;
-    }
-
-    /**
-     * Parse our extremely loose argument order of our "respond" method and its aliases
-     *
-     * This method takes its arguments in a loose format and order.
-     * The method signature is simply there for documentation purposes, but allows
-     * for the minimum of a callback to be passed in its current configuration.
-     *
-     * @see Klein::respond()
-     * @param mixed $args               An argument array. Hint: This works well when passing "func_get_args()"
-     *  @named string | array $method   HTTP Method to match
-     *  @named string $path             Route URI path to match
-     *  @named callable $callback       Callable callback method to execute on route match
-     * @return array                    A named parameter array containing the keys: 'method', 'path', and 'callback'
-     */
-    protected function parseLooseArgumentOrder(array $args)
-    {
-        // Get the arguments in a very loose format
-        $callback = array_pop($args);
-        $path = array_pop($args);
-        $method = array_pop($args);
-
-        // Return a named parameter array
-        return array(
-            'method' => $method,
-            'path' => $path,
-            'callback' => $callback,
-        );
     }
 
     /**
@@ -327,30 +286,33 @@ class Klein
      * $router->respond( function() {
      *     echo 'this works';
      * });
-     * $router->respond( '/endpoint', function() {
+     * $router->respond('/endpoint', function() {
      *     echo 'this also works';
      * });
-     * $router->respond( 'POST', '/endpoint', function() {
+     * $router->respond('POST', '/endpoint', function() {
      *     echo 'this also works!!!!';
      * });
      * </code>
      *
-     * @param string|array $method    HTTP Method to match
-     * @param string $path              Route URI path to match
-     * @param callable $callback        Callable callback method to execute on route match
+     * @param string|string[]|null $method HTTP Method to match
+     * @param string|null $path Route URI path to match
+     * @param callable|null $callback Callable callback method to execute on route match
+     *
      * @return Route
+     * @throws InvalidCallableException
+     * @throws InvalidArgumentException
      */
-    public function respond($method, $path = '*', $callback = null)
+    public function respond(string|array|null $method = null, ?string $path = '*', ?callable $callback = null): Route
     {
-        // Get the arguments in a very loose format
-        extract(
-            $this->parseLooseArgumentOrder(func_get_args()),
-            EXTR_OVERWRITE
-        );
+        if (!is_callable($callback)) {
+            throw new InvalidCallableException(gettype($callback));
+        }
 
-        $route = $this->route_factory->build($callback, $path, $method);
-
+        $route = $this->routeFactory->build($callback, $path ?? '*', $method);
         $this->routes->add($route);
+
+        $this->radixRouteIndex->addRoute($route);
+        $this->routeRegistrationOrder[spl_object_hash($route)] = count($this->routeRegistrationOrder);
 
         return $route;
     }
@@ -365,10 +327,10 @@ class Klein
      * $router = new Klein();
      *
      * $router->with('/users', function($router) {
-     *     $router->respond( '/', function() {
+     *     $router->respond('/', function() {
      *         // do something interesting
      *     });
-     *     $router->respond( '/[i:id]', function() {
+     *     $router->respond('/[i:id]', function() {
      *         // do something different
      *     });
      * });
@@ -376,27 +338,30 @@ class Klein
      * $router->with('/cars', __DIR__ . '/routes/cars.php');
      * </code>
      *
-     * @param string $namespace         The namespace under which to collect the routes
-     * @param callable|string $routes   The defined routes callable or filename to collect under the namespace
+     * @param string $namespace The namespace under which to collect the routes
+     * @param callable|string $routes The defined routes callable or filename to collect under the namespace
+     *
      * @return void
      */
-    public function with($namespace, $routes)
+    public function with(string $namespace, callable|string $routes): void
     {
-        $previous = $this->route_factory->getNamespace();
+        $previous = $this->routeFactory->getNamespace();
 
-        $this->route_factory->appendNamespace($namespace);
+        $this->routeFactory->appendNamespace($namespace);
 
-        if (is_callable($routes)) {
-            if (is_string($routes)) {
-                $routes($this);
-            } else {
+        try {
+            if (is_callable($routes)) {
                 call_user_func($routes, $this);
+            } else {
+                // Plain "require": the same route file may legitimately be mounted under
+                // several namespaces. "require_once" would silently skip every mount but the first.
+                require $routes; // NOSONAR php:S2003: plain "require" is intended (M8), see above
             }
-        } else {
-            require $routes;
+        } finally {
+            // Always restore the outer namespace, even when the route block throws;
+            // otherwise later registrations would silently inherit the wrong prefix.
+            $this->routeFactory->setNamespace($previous);
         }
-
-        $this->route_factory->setNamespace($previous);
     }
 
     /**
@@ -405,21 +370,29 @@ class Klein
      * Dispatch with optionally injected dependencies
      * This DI allows for easy testing, object mocking, or class extension
      *
-     * @param Request $request              The request object to give to each callback
-     * @param AbstractResponse $response    The response object to give to each callback
-     * @param boolean $send_response        Whether or not to "send" the response after the last route has been matched
-     * @param int $capture                  Specify a DISPATCH_* constant to change the output capturing behavior
+     * @param Request|null $request The request to give it to each callback
+     * @param AbstractResponse|null $response The response object to give to each callback
+     * @param boolean $send_response Whether to "send" the response after the last route has been matched
+     * @param int $capture Specify a DISPATCH_* constant to change the output capturing behavior
+     *
      * @return void|string
+     * @throws Throwable
      */
     public function dispatch(
-        Request $request = null,
-        AbstractResponse $response = null,
-        $send_response = true,
-        $capture = self::DISPATCH_NO_CAPTURE
+        ?Request $request = null,
+        ?AbstractResponse $response = null,
+        bool $send_response = true,
+        int $capture = self::DISPATCH_NO_CAPTURE
     ) {
         // Set/Initialize our objects to be sent in each callback
         $this->request = $request ?: Request::createFromGlobals();
         $this->response = $response ?: new Response();
+
+        // Access the current Request object, get its "named parameters" collection,
+        // and replace its internal attributes with an empty array (i.e., clear/reset them).
+        // paramsNamed() returns a DataCollection;
+        // replace([]) sets its attributes to [] and returns the same collection.
+        $this->request->paramsNamed()->replace();
 
         // Bind our objects to our service
         $this->service->bind($this->request, $this->response);
@@ -427,277 +400,170 @@ class Klein
         // Prepare any named routes
         $this->routes->prepareNamed();
 
-
         // Grab some data from the request
         $uri = $this->request->pathname();
-        $req_method = $this->request->method();
+
+        /** @var string $requestMethod */
+        /** @type string $requestMethod */
+        $requestMethod = $this->request->httpMethod();
 
         // Set up some variables for matching
-        $skip_num = 0;
-        $matched = $this->routes->cloneEmpty(); // Get a clone of the routes collection, as it may have been injected
-        $methods_matched = array();
-        $params = array();
-        $apc = function_exists('apc_fetch');
+        $skipRemaining = 0;
+        $matched = $this->routes->cloneEmpty(); // Get a clone of the route's collection, as it may have been injected
+        $matchedMethods = [];
 
         // Start output buffering
         ob_start();
-        $this->output_buffer_level = ob_get_level();
+        $this->outputBufferLevel = ob_get_level();
+
+        // Per-dispatch match state: route hash => captured regex params.
+        // Kept local to this call so that no match result can survive into a later
+        // dispatch (long-running workers reuse the same Klein instance).
+        $matchedParams = [];
 
         try {
-            foreach ($this->routes as $route) {
+            // A NUL byte (raw or "%00") has no use in a path, and once decoded into a named param
+            // it can truncate the value in C-based sinks (file system, some DB drivers).
+            // Reject the request before any route runs.
+            if (str_contains($uri, "\0") || str_contains($uri, '%00')) {
+                throw HttpException::createFromCode(400);
+            }
+
+            $routes = $this->filterMatchingRoutes($uri, $requestMethod, $matchedParams);
+
+            foreach ($routes as $route) {
                 // Are we skipping any matches?
-                if ($skip_num > 0) {
-                    $skip_num--;
+                if ($skipRemaining > 0) {
+                    $skipRemaining--;
                     continue;
                 }
 
-                // Grab the properties of the route handler
-                $method = $route->getMethod();
-                $path = $route->getPath();
-                $count_match = $route->getCountMatch();
-
-                // Keep track of whether this specific request method was matched
-                $method_match = null;
-
-                // Was a method specified? If so, check it against the current request method
-                if (is_array($method)) {
-                    foreach ($method as $test) {
-                        if (strcasecmp($req_method, $test) === 0) {
-                            $method_match = true;
-                        } elseif (strcasecmp($req_method, 'HEAD') === 0
-                              && (strcasecmp($test, 'HEAD') === 0 || strcasecmp($test, 'GET') === 0)) {
-
-                            // Test for HEAD request (like GET)
-                            $method_match = true;
-                        }
-                    }
-
-                    if (null === $method_match) {
-                        $method_match = false;
-                    }
-                } elseif (null !== $method && strcasecmp($req_method, $method) !== 0) {
-                    $method_match = false;
-
-                    // Test for HEAD request (like GET)
-                    if (strcasecmp($req_method, 'HEAD') === 0
-                        && (strcasecmp($method, 'HEAD') === 0 || strcasecmp($method, 'GET') === 0 )) {
-
-                        $method_match = true;
-                    }
-                } elseif (null !== $method && strcasecmp($req_method, $method) === 0) {
-                    $method_match = true;
-                }
-
-                // If the method was matched or if it wasn't even passed (in the route callback)
-                $possible_match = (null === $method_match) || $method_match;
-
-                // ! is used to negate a match
-                if (isset($path[0]) && $path[0] === '!') {
-                    $negate = true;
-                    $i = 1;
-                } else {
-                    $negate = false;
-                    $i = 0;
-                }
-
-                // Check for a wildcard (match all)
-                if ($path === '*') {
-                    $match = true;
-
-                } elseif (($path === '404' && $matched->isEmpty() && count($methods_matched) <= 0)
-                       || ($path === '405' && $matched->isEmpty() && count($methods_matched) > 0)) {
-
-                    // Warn user of deprecation
-                    trigger_error(
-                        'Use of 404/405 "routes" is deprecated. Use $klein->onHttpError() instead.',
-                        E_USER_DEPRECATED
-                    );
-                    // TODO: Possibly remove in future, here for backwards compatibility
-                    $this->onHttpError($route);
-
-                    continue;
-
-                } elseif (isset($path[$i]) && $path[$i] === '@') {
-                    // @ is used to specify custom regex
-
-                    $match = preg_match('`' . substr($path, $i + 1) . '`', $uri, $params);
-
-                } else {
-                    // Compiling and matching regular expressions is relatively
-                    // expensive, so try and match by a substring first
-
-                    $expression = null;
-                    $regex = false;
-                    $j = 0;
-                    $n = isset($path[$i]) ? $path[$i] : null;
-
-                    // Find the longest non-regex substring and match it against the URI
-                    while (true) {
-                        if (!isset($path[$i])) {
-                            break;
-                        } elseif (false === $regex) {
-                            $c = $n;
-                            $regex = $c === '[' || $c === '(' || $c === '.';
-                            if (false === $regex && false !== isset($path[$i+1])) {
-                                $n = $path[$i + 1];
-                                $regex = $n === '?' || $n === '+' || $n === '*' || $n === '{';
+                // The route matched both path (negation already applied) and method in this dispatch.
+                if (isset($matchedParams[$route->hash])) {
+                    // If the pattern captured params, decode per RFC 3986 and merge into request.
+                    if (!empty($matchedParams[$route->hash])) {
+                        // RFC 3986: decode percent-encoded octets without converting '+' to space.
+                        // Only merge string-keyed (named) captures; numeric keys are positional
+                        // regex groups (full match, unnamed groups) and not meaningful named params.
+                        $paramsNamed = $this->request->paramsNamed()->all();
+                        foreach ($matchedParams[$route->hash] as $key => $value) {
+                            if (is_numeric($key)) {
+                                continue;
                             }
-                            if (false === $regex && $c !== '/' && (!isset($uri[$j]) || $c !== $uri[$j])) {
-                                continue 2;
-                            }
-                            $j++;
+                            $paramsNamed[$key] = rawurldecode($value);
                         }
-                        $expression .= $path[$i++];
+                        $this->request->paramsNamed()->replace($paramsNamed);
                     }
 
                     try {
-                        // Check if there's a cached regex string
-                        if (false !== $apc) {
-                            $regex = apc_fetch("route:$expression");
-                            if (false === $regex) {
-                                $regex = $this->compileRoute($expression);
-                                apc_store("route:$expression", $regex);
-                            }
-                        } else {
-                            $regex = $this->compileRoute($expression);
+                        // Execute the route callback/middleware chain.
+                        $this->handleRouteCallback($route, $matched, $matchedMethods);
+                    } catch (DispatchHaltedException $e) {
+                        // Control-flow exceptions to alter dispatch:
+                        switch ($e->getCode()) {
+                            case DispatchHaltedException::SKIP_THIS:
+                                // Skip this route and continue with the next one.
+                                continue 2;
+                            case DispatchHaltedException::SKIP_NEXT:
+                                // Skip a number of further routes.
+                                $skipRemaining = $e->getNumberOfSkips();
+                                break;
+                            case DispatchHaltedException::SKIP_REMAINING:
+                                // Stop processing any more routes.
+                                break 2;
+                            default:
+                                // Unknown control code: rethrow.
+                                throw $e;
                         }
-                    } catch (RegularExpressionCompilationException $e) {
-                        throw RoutePathCompilationException::createFromRoute($route, $e);
                     }
 
-                    $match = preg_match($regex, $uri, $params);
+                    // Record this route as matched unless it's the catch-all '*'.
+                    $route->countMatch && $matched->addRoute($route);
                 }
 
-                if (isset($match) && $match ^ $negate) {
-                    if ($possible_match) {
-                        if (!empty($params)) {
-                            /**
-                             * URL Decode the params according to RFC 3986
-                             * @link http://www.faqs.org/rfcs/rfc3986
-                             *
-                             * Decode here AFTER matching as per @chriso's suggestion
-                             * @link https://github.com/klein/klein.php/issues/117#issuecomment-21093915
-                             */
-                            $params = array_map('rawurldecode', $params);
-
-                            $this->request->paramsNamed()->merge($params);
-                        }
-
-                        // Handle our response callback
-                        try {
-                            $this->handleRouteCallback($route, $matched, $methods_matched);
-
-                        } catch (DispatchHaltedException $e) {
-                            switch ($e->getCode()) {
-                                case DispatchHaltedException::SKIP_THIS:
-                                    continue 2;
-                                    break;
-                                case DispatchHaltedException::SKIP_NEXT:
-                                    $skip_num = $e->getNumberOfSkips();
-                                    break;
-                                case DispatchHaltedException::SKIP_REMAINING:
-                                    break 2;
-                                default:
-                                    throw $e;
-                            }
-                        }
-
-                        if ($path !== '*') {
-                            $count_match && $matched->add($route);
-                        }
-                    }
-
-                    // Don't bother counting this as a method match if the route isn't supposed to match anyway
-                    if ($count_match) {
-                        // Keep track of possibly matched methods
-                        $methods_matched = array_merge($methods_matched, (array) $method);
-                        $methods_matched = array_filter($methods_matched);
-                        $methods_matched = array_unique($methods_matched);
-                    }
+                if ($route->countMatch ^ $route->isNegated) {
+                    // Aggregate all methods from regex-matching routes into $matchedMethods.
+                    // This is useful for reporting which methods are allowed when no exact method match is found.
+                    $merged = array_merge($matchedMethods, (array)$route->method);
+                    $matchedMethods = array_values(array_unique(array_filter($merged)));
                 }
             }
 
             // Handle our 404/405 conditions
-            if ($matched->isEmpty() && count($methods_matched) > 0) {
-                // Add our methods to our allow header
-                $this->response->header('Allow', implode(', ', $methods_matched));
+            if ($matched->isEmpty() && count($matchedMethods) > 0) {
+                // Add our methods to our allowed headers
+                $this->response->header('Allow', implode(', ', $matchedMethods));
 
-                if (strcasecmp($req_method, 'OPTIONS') !== 0) {
+                if ($requestMethod != HttpMethod::OPTIONS->name) {
                     throw HttpException::createFromCode(405);
                 }
             } elseif ($matched->isEmpty()) {
                 throw HttpException::createFromCode(404);
             }
-
         } catch (HttpExceptionInterface $e) {
             // Grab our original response lock state
             $locked = $this->response->isLocked();
 
             // Call our http error handlers
-            $this->httpError($e, $matched, $methods_matched);
+            $this->httpError($e, $matched, $matchedMethods);
 
             // Make sure we return our response to its original lock state
             if (!$locked) {
                 $this->response->unlock();
             }
-
-        } catch (Throwable $e) { // PHP 7 compatibility
-            $this->error($e);
-        } catch (Exception $e) { // TODO: Remove this catch block once PHP 5.x support is no longer necessary.
+        } catch (Throwable $e) {
             $this->error($e);
         }
 
         try {
+            // If the response is configured for chunked transfer-encoding, send the next chunk now
             if ($this->response->chunked) {
                 $this->response->chunk();
-
             } else {
-                // Output capturing behavior
-                switch($capture) {
-                    case self::DISPATCH_CAPTURE_AND_RETURN:
-                        $buffed_content = null;
-                        while (ob_get_level() >= $this->output_buffer_level) {
-                            $buffed_content = ob_get_clean();
+                // Apply a capture strategy (e.g., capture output to return/replace/append)
+                // If the strategy decides to return content immediately, short-circuit here
+                $captured = $this->handleCaptureStrategy($capture);
+                if ($captured !== null) {
+                    // A HEAD response has no body: return no output and clear the body, as the
+                    // HEAD block below does for the other modes. A locked response (the route
+                    // or an error handler locked it) keeps its body, but still returns no output.
+                    if ($requestMethod == HttpMethod::HEAD->name) {
+                        if (!$this->response->isLocked()) {
+                            $this->response->body('');
                         }
-                        return $buffed_content;
-                        break;
-                    case self::DISPATCH_CAPTURE_AND_REPLACE:
-                        while (ob_get_level() >= $this->output_buffer_level) {
-                            $this->response->body(ob_get_clean());
-                        }
-                        break;
-                    case self::DISPATCH_CAPTURE_AND_PREPEND:
-                        while (ob_get_level() >= $this->output_buffer_level) {
-                            $this->response->prepend(ob_get_clean());
-                        }
-                        break;
-                    case self::DISPATCH_CAPTURE_AND_APPEND:
-                        while (ob_get_level() >= $this->output_buffer_level) {
-                            $this->response->append(ob_get_clean());
-                        }
-                        break;
-                    default:
-                        // If not a handled capture strategy, default to no capture
-                        $capture = self::DISPATCH_NO_CAPTURE;
+
+                        return '';
+                    }
+
+                    return $captured;
+                }
+                // Normalize unknown capture modes to "no capture"
+                if (
+                    !in_array($capture, [
+                        self::DISPATCH_CAPTURE_AND_RETURN,
+                        self::DISPATCH_CAPTURE_AND_REPLACE,
+                        self::DISPATCH_CAPTURE_AND_PREPEND,
+                        self::DISPATCH_CAPTURE_AND_APPEND,
+                    ], true)
+                ) {
+                    $capture = self::DISPATCH_NO_CAPTURE;
                 }
             }
 
-            // Test for HEAD request (like GET)
-            if (strcasecmp($req_method, 'HEAD') === 0) {
-                // HEAD requests shouldn't return a body
-                $this->response->body('');
-
-                while (ob_get_level() >= $this->output_buffer_level) {
-                    ob_end_clean();
-                }
-            } elseif (self::DISPATCH_NO_CAPTURE === $capture) {
-                while (ob_get_level() >= $this->output_buffer_level) {
-                    ob_end_flush();
-                }
+            // Special handling for HEAD requests: send headers only, no body content
+            if ($requestMethod == HttpMethod::HEAD->name) {
+                $this->response->body(''); // Ensure an empty body for HEAD
+                // Discard any buffered output so nothing is sent
+                $this->endBuffersToLevel($this->outputBufferLevel, 'ob_end_clean');
+            } elseif ($capture === self::DISPATCH_NO_CAPTURE) {
+                // If not capturing output, flush any buffered output to the client
+                $this->endBuffersToLevel($this->outputBufferLevel, 'ob_end_flush');
             }
-        } catch (LockedResponseException $e) {
+            // @codeCoverageIgnoreStart
+        } catch (LockedResponseException) {
             // Do nothing, since this is an automated behavior
         }
+        // @codeCoverageIgnoreEnd
 
         // Run our after dispatch callbacks
         $this->callAfterDispatchCallbacks();
@@ -708,157 +574,339 @@ class Klein
     }
 
     /**
-     * Compiles a route string to a regular expression
+     * Handle the capture strategy based on the provided mode.
      *
-     * @param string $route     The route string to compile
-     * @return string
+     * This method processes output buffers according to the specified capture mode.
+     * Depending on the mode, it can return the last drained output chunk, replace the response body,
+     * prepend to the response body, or append to the response body. If the mode is unknown, no action is performed.
+     *
+     * @param int $captureMode The mode that determines how the captured output is handled.
+     *                          Must match one of the defined constants such as
+     *                              DISPATCH_CAPTURE_AND_RETURN,
+     *                              DISPATCH_CAPTURE_AND_REPLACE,
+     *                              DISPATCH_CAPTURE_AND_PREPEND, or
+     *                              DISPATCH_CAPTURE_AND_APPEND.
+     *
+     * @return ?string Returns the last drained chunk if the mode is DISPATCH_CAPTURE_AND_RETURN.
+     *                 Otherwise, returns null.
      */
-    protected function compileRoute($route)
+    private function handleCaptureStrategy(int $captureMode): ?string
     {
-        // First escape all of the non-named param (non [block]s) for regex-chars
-        $route = preg_replace_callback(
-            static::ROUTE_ESCAPE_REGEX,
-            function ($match) {
-                return preg_quote($match[0]);
-            },
-            $route
-        );
+        // Handle different strategies for dealing with any content currently sitting in PHP's output buffers.
+        // All cases use drainBuffersToLevel($this->output_buffer_level, $callback)
+        // to consume buffered chunks up to a target level
+        // and then decide what to do with each chunk (return it, replace, prepend, or append to the response).
 
-        // Get a local reference of the match types to pass into our closure
-        $match_types = $this->match_types;
+        switch ($captureMode) {
+            case self::DISPATCH_CAPTURE_AND_RETURN:
+                // Collect the last drained chunk and return it to the caller.
+                // Note: if multiple chunks are drained, only the most recent (last) one is returned.
+                // If no output exists, null is returned.
+                $lastCaptured = null;
+                $this->drainBuffersToLevel(
+                    $this->outputBufferLevel,
+                    function (string $chunk) use (&$lastCaptured): void {
+                        // Overwrite on each chunk so the final value is the last drained piece.
+                        $lastCaptured = $chunk;
+                    }
+                );
+                return $lastCaptured;
 
-        // Now let's actually compile the path
-        $route = preg_replace_callback(
-            static::ROUTE_COMPILE_REGEX,
-            function ($match) use ($match_types) {
-                list(, $pre, $type, $param, $optional) = $match;
+            case self::DISPATCH_CAPTURE_AND_REPLACE:
+                // Replace the entire response body with the drained output.
+                // If multiple chunks are drained, the response body is set for each chunk in order,
+                // resulting in the final chunk becoming the response body.
+                $this->drainBuffersToLevel($this->outputBufferLevel, function (string $chunk): void {
+                    $this->response->body($chunk);
+                });
+                return null;
 
-                if (isset($match_types[$type])) {
-                    $type = $match_types[$type];
-                }
+            case self::DISPATCH_CAPTURE_AND_PREPEND:
+                // Prepend drained output to the beginning of the existing response body.
+                // If multiple chunks are drained, each is prepended in the order they are drained,
+                // which can affect final ordering depending on a drain sequence.
+                $this->drainBuffersToLevel($this->outputBufferLevel, function (string $chunk): void {
+                    $this->response->prepend($chunk);
+                });
+                return null;
 
-                // Older versions of PCRE require the 'P' in (?P<named>)
-                $pattern = '(?:'
-                         . ($pre !== '' ? $pre : null)
-                         . '('
-                         . ($param !== '' ? "?P<$param>" : null)
-                         . $type
-                         . '))'
-                         . ($optional !== '' ? '?' : null);
+            case self::DISPATCH_CAPTURE_AND_APPEND:
+                // Append drained output to the end of the existing response body.
+                // Multiple chunks will be appended sequentially in the order they are drained.
+                $this->drainBuffersToLevel($this->outputBufferLevel, function (string $chunk): void {
+                    $this->response->append($chunk);
+                });
+                return null;
 
-                return $pattern;
-            },
-            $route
-        );
-
-        $regex = "`^$route$`";
-
-        // Check if our regular expression is valid
-        $this->validateRegularExpression($regex);
-
-        return $regex;
+            default:
+                // Unknown capture mode: do nothing and return null.
+                return null;
+        }
     }
 
     /**
-     * Validate a regular expression
+     * Drain output buffers down to a specific level, applying a handler to each drained chunk.
      *
-     * This simply checks if the regular expression is able to be compiled
-     * and converts any warnings or notices in the compilation to an exception
-     *
-     * @param string $regex                          The regular expression to validate
-     * @throws RegularExpressionCompilationException If the expression can't be compiled
-     * @return boolean
+     * @param int $targetLevel
+     * @param callable(string):void $onChunk
      */
-    private function validateRegularExpression($regex)
+    private function drainBuffersToLevel(int $targetLevel, callable $onChunk): void
     {
-        $error_string = null;
-
-        // Set an error handler temporarily
-        set_error_handler(
-            function ($errno, $errstr) use (&$error_string) {
-                $error_string = $errstr;
-            },
-            E_NOTICE | E_WARNING
-        );
-
-        if (false === preg_match($regex, null) || !empty($error_string)) {
-            // Remove our temporary error handler
-            restore_error_handler();
-
-            throw new RegularExpressionCompilationException(
-                $error_string,
-                preg_last_error()
-            );
+        while (ob_get_level() >= $targetLevel) {
+            $content = ob_get_clean();
+            if ($content === false) {
+                // @codeCoverageIgnoreStart
+                break; // ob_get_clean() returns false if the output buffer is not active. In a normal operation, this should never happen.
+                // @codeCoverageIgnoreEnd
+            }
+            $onChunk($content);
         }
-
-        // Remove our temporary error handler
-        restore_error_handler();
-
-        return true;
     }
 
     /**
-     * Get the path for a given route
+     * Flush or clean output buffers down to a specific level using the provided endFn.
      *
-     * This looks up the route by its passed name and returns
-     * the path/url for that route, with its URL params as
-     * placeholders unless you pass a valid key-value pair array
-     * of the placeholder params and their values
-     *
-     * If a pathname is a complex/custom regular expression, this
-     * method will simply return the regular expression used to
-     * match the request pathname, unless an optional boolean is
-     * passed "flatten_regex" which will flatten the regular
-     * expression into a simple path string
-     *
-     * This method, and its style of reverse-compilation, was originally
-     * inspired by a similar effort by Gilles Bouthenot (@gbouthenot)
-     *
-     * @link https://github.com/gbouthenot
-     * @param string $route_name        The name of the route
-     * @param array $params             The array of placeholder fillers
-     * @param boolean $flatten_regex    Optionally flatten custom regular expressions to "/"
-     * @throws OutOfBoundsException     If the route requested doesn't exist
-     * @return string
+     * @param int $targetLevel
+     * @param callable():bool $endFn ob_end_flush or ob_end_clean
      */
-    public function getPathFor($route_name, array $params = null, $flatten_regex = true)
+    private function endBuffersToLevel(int $targetLevel, callable $endFn): void
     {
-        // First, grab the route
-        $route = $this->routes->get($route_name);
+        while (ob_get_level() >= $targetLevel) {
+            $endFn();
+        }
+    }
 
-        // Make sure we are getting a valid route
-        if (null === $route) {
-            throw new OutOfBoundsException('No such route with name: '. $route_name);
+    /**
+     * Determines if the incoming HTTP method matches the method(s) defined by a route.
+     *
+     * This method checks if the HTTP request method corresponds to the allowed method(s)
+     * for the given route. It supports case-insensitive comparisons, handles multiple
+     * allowed methods, and considers special cases like treating HEAD requests as
+     * matching routes that declare either HEAD or GET.
+     *
+     * @param string $requestMethod The HTTP method of the incoming request.
+     * @param mixed $routeMethod The HTTP method(s) defined by the route. Can be a string,
+     *                            an array of strings, or null if the route does not restrict methods.
+     *
+     * @return bool Returns true if the method matches, false if the method does not match,
+     *               or null if the route does not restrict methods.
+     */
+    private function matchesMethod(string $requestMethod, mixed $routeMethod): bool
+    {
+        // Determine if the incoming HTTP method matches the method(s) defined by a route.
+        // Returns:
+        // - true  => method matches
+        // - false => method does not match
+        // - true => when the method is NULL, route did not specify any method (i.e., matches any method), treated as true
+
+        // If the route defines multiple allowed methods (e.g., ['GET', 'POST'])
+        if (is_array($routeMethod)) {
+            foreach ($routeMethod as $candidate) {
+                // Exact, case-insensitive match (e.g., GET === get)
+                if ($candidate === $requestMethod) {
+                    return true;
+                }
+                // Special-case: HTTP/1.1 allows servers to treat HEAD like GET without a body.
+                // Consider HEAD matching routes that declare HEAD or GET.
+                if (
+                    $requestMethod == HttpMethod::HEAD->name &&
+                    ($candidate == HttpMethod::HEAD->name || $candidate == HttpMethod::GET->name)
+                ) {
+                    return true;
+                }
+            }
+            // None of the declared methods matched
+            return false;
         }
 
-        $path = $route->getPath();
+        // Route did not specify a method: indicate "no constraint"
+        if ($routeMethod === null) {
+            return true;
+        }
 
-        // Use our compilation regex to reverse the path's compilation from its definition
-        $reversed_path = preg_replace_callback(
-            static::ROUTE_COMPILE_REGEX,
-            function ($match) use ($params) {
-                list($block, $pre, , $param, $optional) = $match;
+        // Single method declared: exact, case-insensitive match
+        if ($requestMethod == $routeMethod) {
+            return true;
+        }
 
-                if (isset($params[$param])) {
-                    return $pre. $params[$param];
-                } elseif ($optional) {
-                    return '';
+        // Allow HEAD requests to match routes that declare HEAD or GET
+        if (
+            $requestMethod == HttpMethod::HEAD->name &&
+            ($routeMethod == HttpMethod::HEAD->name || $routeMethod == HttpMethod::GET->name)
+        ) {
+            return true;
+        }
+
+        // No match
+        return false;
+    }
+
+    /**
+     * Filters and returns the routes that match a given URI. This method combines
+     * routes derived from a radix-tree lookup and catch-all routes, applying
+     * regex matching to determine matches for the specified URI.
+     *
+     * @param string $uri The URI to be matched against the routes.
+     * @param string $requestMethod
+     * @param array<string, array<int|string, string>> $matchedParams Filled with route hash => captured
+     *                                                                params for every route whose path AND
+     *                                                                method both match this request.
+     * @return Route[] An associative array of route objects that match the given URI
+     * @throws RoutePathCompilationException
+     * @throws RuntimeException
+     */
+    private function filterMatchingRoutes(string $uri, string $requestMethod, array &$matchedParams): array
+    {
+        /**
+         * Applies the path rule to a route once its path was tested against the incoming $uri,
+         * for the radix-tree candidates and for the regex catch-all routes alike.
+         *
+         * Returns whether the route matches the PATH (whatever the method). Routes that match the
+         * path with another method are kept: they feed the "405 Method Not Allowed" handling.
+         * It also records the captured params for the routes whose path AND method both match,
+         * so the dispatch loop knows which routes to run.
+         *
+         * @param array<int|string, string> $params
+         */
+        $acceptPathMatch = function (
+            Route $route,
+            bool $matched,
+            array $params
+        ) use (
+            $requestMethod,
+            &$matchedParams
+        ): bool {
+            // If the regex match result equals the route's negation flag, the route should not match:
+            // - When $matched is true and the route is negated (isNegated = true), reject it.
+            // - When $matched is false and the route is not negated (isNegated = false), reject it.
+            // Only the opposite combinations are considered a valid path match.
+            if ($matched === $route->isNegated) {
+                return false;
+            }
+
+            // If the method matches too, record params and mark this URI as matched for the route.
+            // matchesMethod(...) returns true if $requestMethod is permitted by $route->method
+            // (supports arrays of methods and special HEAD/GET handling). It is checked only
+            // after the path matched, so the routes rejected by path skip this work.
+            if ($this->matchesMethod($requestMethod, $route->method)) {
+                $matchedParams[$route->hash] = $params;
+            }
+
+            return true;
+        };
+
+        // Keep the radix-tree candidates whose PATH matches the incoming $uri.
+        $treeFilter = function ($route) use ($uri, $acceptPathMatch) {
+            // If the route is NOT dynamic (i.e., it has no parameter placeholders like [id]),
+            // we consider it a valid/eligible match immediately without compiling a regex.
+            // Negated routes are never in the tree: the index stores them as catch-alls.
+            if ($route->isDynamic) {
+                // Test the route's compiled regex against the URI and capture params if it matches.
+                $matched = (bool)preg_match($route->getCompiledRegex(), $uri, $params);
+            } else {
+                $params = [];
+                $matched = $route->namespace ?
+                    $route->namespace . $route->originalPath === $uri :
+                    $route->originalPath === $uri;
+            }
+
+            return $acceptPathMatch($route, $matched, $params);
+        };
+
+        // Walk the radix buckets from the longest literal prefix of the URI to the shortest,
+        // and stop at the first bucket that holds a route whose PATH matches. The method is
+        // checked only after that choice: a path match with another method still stops the
+        // walk and leads to a 405, instead of falling through to a route with a shorter prefix.
+        // A bucket whose routes all fail the path match no longer hides the shorter buckets.
+        // A shorter bucket also holds the routes of the longer ones (they are indexed under every
+        // ancestor prefix), and those already failed the path match: test each route only once.
+        $routesByTree = [];
+        $testedRoutes = [];
+        foreach ($this->radixRouteIndex->findPossibleRoutesByPrefix($uri) as $candidates) {
+            $candidates = array_diff_key($candidates, $testedRoutes);
+            $routesByTree = array_filter($candidates, $treeFilter);
+            if ($routesByTree !== []) {
+                break;
+            }
+            $testedRoutes += $candidates;
+        }
+
+        // Fetch catch-all routes (those without a literal prefix) as fallbacks.
+        $catchAllRoutes = $this->radixRouteIndex->getCatchAllRoute();
+        // Filter the catch-all routes down to those that:
+        // 1) allow the incoming HTTP method, and
+        // 2) are marked as matched for this URI (recording no regex params for catch-alls).
+        $catchAllRoutes = array_filter(
+            $catchAllRoutes,
+            function ($route) use ($uri, $requestMethod, &$matchedParams, $acceptPathMatch) {
+                if ($route->isCustomRegex || $route->isNamespaceCatchAll || $route->isNegated) {
+                    // Test the route's compiled regex against the URI and capture params if it matches.
+                    // Same path rule as the tree routes: a plain route needs a match, a negated
+                    // ("!/path" or "!@regex") route needs a non-match.
+                    $matched = (bool)preg_match($route->getCompiledRegex(), $uri, $params);
+
+                    return $acceptPathMatch($route, $matched, $params);
                 }
 
-                return $block;
-            },
-            $path
+                // matchesMethod(...) returns true if $requestMethod is permitted by $route->method
+                // (supports arrays of methods and special HEAD/GET handling).
+                $methodMatches = $this->matchesMethod($requestMethod, $route->method);
+                if ($methodMatches) {
+                    $matchedParams[$route->hash] = [];
+                }
+                return $methodMatches;
+            }
         );
 
-        // If the path and reversed_path are the same, the regex must have not matched/replaced
-        if ($path === $reversed_path && $flatten_regex && strpos($path, '@') === 0) {
-            // If the path is a custom regular expression and we're "flattening", just return a slash
-            $path = '/';
-        } else {
-            $path = $reversed_path;
-        }
+        // Merge the two matched sets (the union operator dedupes routes present
+        // in both, preserving the spl_object_hash keys), then restore
+        // registration order: the radix index surfaces tree (concrete) routes
+        // before catch-all routes, but klein.php dispatches matched routes in
+        // the order they were registered — so a catch-all registered first runs
+        // first. Sort by the recorded insertion sequence; O(k log k) over the
+        // matched routes only, so radix pruning is preserved.
+        $matched = $routesByTree + $catchAllRoutes;
 
-        return $path;
+        uasort(
+            $matched,
+            fn(Route $a, Route $b): int => ($this->routeRegistrationOrder[spl_object_hash($a)] ?? PHP_INT_MAX)
+                <=> ($this->routeRegistrationOrder[spl_object_hash($b)] ?? PHP_INT_MAX)
+        );
+
+        return $matched;
+    }
+
+    /**
+     * Generate a URL path for a named route.
+     *
+     * Looks up a route by name and reconstructs its path by reversing the route definition:
+     * - Named placeholders (e.g. `[i:id]`, `[a:slug]`, `[h:hex]`, `[s:name]`) are replaced using values from $params.
+     * - Optional segments are removed if a placeholder value is not provided.
+     * - If no replacement occurs and the route was defined as a custom regex (starts with `@`), the result is:
+     *   - "/" when $flatten_regex is true (default),
+     *   - the original regex string when $flatten_regex is false.
+     *
+     * Note: Values in $params should be pre-encoded as needed (this method does not URL-encode).
+     *
+     * @param string $route_name The route's registered name.
+     * @param array<string, string>|null $params Key-value map of placeholder names to substitute into the route.
+     *                                                Missing values for optional placeholders remove their segment;
+     *                                                missing values for required placeholders keep the original token.
+     * @param bool $flatten_regex When true, flattens custom-regex routes (prefixed with "@") to "/" if
+     *                            no substitutions occur.
+     *
+     * @return string The generated path string for the named route.
+     *
+     * @throws OutOfBoundsException If no route exists with the given name.
+     * @throws RuntimeException
+     */
+    public function getPathFor(string $route_name, ?array $params = null, bool $flatten_regex = true): string
+    {
+        return RouteRegexCompiler::getPathFor(
+            $this->routes->getOrThrow($route_name, 'No such route with name: ' . $route_name),
+            $params,
+            $flatten_regex
+        );
     }
 
     /**
@@ -869,14 +917,15 @@ class Klein
      *
      * @param Route $route
      * @param RouteCollection $matched
-     * @param array $methods_matched
+     * @param string[] $methods_matched
+     *
      * @return void
      */
-    protected function handleRouteCallback(Route $route, RouteCollection $matched, array $methods_matched)
+    private function handleRouteCallback(Route $route, RouteCollection $matched, array $methods_matched): void
     {
         // Handle the callback
         $returned = call_user_func(
-            $route->getCallback(), // Instead of relying on the slower "invoke" magic
+            $route->callback, // Instead of relying on the slower "invoke" magic
             $this->request,
             $this->response,
             $this->service,
@@ -891,137 +940,119 @@ class Klein
         } else {
             // Otherwise, attempt to append the returned data
             try {
-                $this->response->append($returned);
-            } catch (LockedResponseException $e) {
+                $buffer = (string)($returned ?? '');
+                if ($buffer !== '') {
+                    $this->response->append($buffer);
+                }
+                // @codeCoverageIgnoreStart
+            } catch (LockedResponseException) {
                 // Do nothing, since this is an automated behavior
             }
+            // @codeCoverageIgnoreEnd
         }
     }
 
     /**
      * Adds an error callback to the stack of error handlers
      *
-     * @param callable $callback            The callable function to execute in the error handling chain
+     * @param callable|string $callback The callable function to execute in the error handling chain
+     *
      * @return void
      */
-    public function onError($callback)
+    public function onError(callable|string $callback): void
     {
-        $this->error_callbacks->push($callback);
+        $this->errorCallbacks->push($callback);
     }
 
     /**
      * Routes an exception through the error callbacks
      *
-     * TODO: Change the `$err` parameter to type-hint against `Throwable` once
-     * PHP 5.x support is no longer necessary.
-     *
-     * @param Exception|Throwable $err The exception that occurred
-     * @throws UnhandledException      If the error/exception isn't handled by an error callback
+     * @param Throwable $throwable
      * @return void
+     * @throws Throwable
      */
-    protected function error($err)
+    private function error(Throwable $throwable): void
     {
-        $type = get_class($err);
-        $msg = $err->getMessage();
+        $exceptionClass = get_class($throwable);
+        $message = $throwable->getMessage();
 
         try {
-            if (!$this->error_callbacks->isEmpty()) {
-                foreach ($this->error_callbacks as $callback) {
+            if (!$this->errorCallbacks->isEmpty()) {
+                foreach ($this->errorCallbacks as $callback) {
                     if (is_callable($callback)) {
-                        if (is_string($callback)) {
-                            $callback($this, $msg, $type, $err);
-
-                            return;
-                        } else {
-                            call_user_func($callback, $this, $msg, $type, $err);
-
-                            return;
-                        }
+                        /** @var callable $callback */
+                        call_user_func($callback, $this, $message, $exceptionClass, $throwable);
                     } else {
-                        if (null !== $this->service && null !== $this->response) {
-                            $this->service->flash($err);
-                            $this->response->redirect($callback);
-                        }
+                        // Non-callable callbacks are treated as redirect targets
+                        $this->service->flash($message);
+                        $this->response->redirect((string)$callback);
                     }
+                    // Lock our response: nothing else should change our error code/body
+                    $this->response->lock();
+                    return;
                 }
+            } elseif ($throwable instanceof RoutePathCompilationException) {
+                throw $throwable;
             } else {
+                throw new UnhandledException($message, $throwable->getCode(), $throwable);
+            }
+        } catch (Throwable $e) {
+            // Every exception leaving here, including one thrown by an error handler (a handler may
+            // rethrow on purpose, to hand the error to an outer handler), marks the response as a 500
+            // unless a route locked it, so a caller that sends the response anyway does not send a 200.
+            // Then clean the output buffer before bailing.
+            if (!$this->response->isLocked()) {
                 $this->response->code(500);
-
-                while (ob_get_level() >= $this->output_buffer_level) {
-                    ob_end_clean();
-                }
-
-                throw new UnhandledException($msg, $err->getCode(), $err);
             }
-        } catch (Throwable $e) { // PHP 7 compatibility
-            // Make sure to clean the output buffer before bailing
-            while (ob_get_level() >= $this->output_buffer_level) {
-                ob_end_clean();
-            }
-
-            throw $e;
-        } catch (Exception $e) { // TODO: Remove this catch block once PHP 5.x support is no longer necessary.
-            // Make sure to clean the output buffer before bailing
-            while (ob_get_level() >= $this->output_buffer_level) {
-                ob_end_clean();
-            }
-
+            $this->endBuffersToLevel($this->outputBufferLevel, 'ob_end_clean');
             throw $e;
         }
-
-        // Lock our response, since we probably don't want
-        // anything else messing with our error code/body
-        $this->response->lock();
     }
 
     /**
      * Adds an HTTP error callback to the stack of HTTP error handlers
      *
-     * @param callable $callback            The callable function to execute in the error handling chain
+     * @param callable $callback The callable function to execute in the error handling chain
+     *
      * @return void
      */
-    public function onHttpError($callback)
+    public function onHttpError(callable $callback): void
     {
-        $this->http_error_callbacks->push($callback);
+        $this->httpErrorCallbacks->push($callback);
     }
 
     /**
      * Handles an HTTP error exception through our HTTP error callbacks
      *
-     * @param HttpExceptionInterface $http_exception    The exception that occurred
-     * @param RouteCollection $matched                  The collection of routes that were matched in dispatch
-     * @param array $methods_matched                    The HTTP methods that were matched in dispatch
+     * @param HttpExceptionInterface $http_exception The exception that occurred
+     * @param RouteCollection $matched The collection of routes that were matched in dispatch
+     * @param string[] $methods_matched The HTTP methods that were matched in dispatch
+     *
      * @return void
+     * @throws LockedResponseException
      */
-    protected function httpError(HttpExceptionInterface $http_exception, RouteCollection $matched, $methods_matched)
-    {
+    private function httpError(
+        HttpExceptionInterface $http_exception,
+        RouteCollection $matched,
+        array $methods_matched
+    ): void {
         if (!$this->response->isLocked()) {
             $this->response->code($http_exception->getCode());
         }
 
-        if (!$this->http_error_callbacks->isEmpty()) {
-            foreach ($this->http_error_callbacks as $callback) {
+        if (!$this->httpErrorCallbacks->isEmpty()) {
+            foreach ($this->httpErrorCallbacks as $callback) {
                 if ($callback instanceof Route) {
                     $this->handleRouteCallback($callback, $matched, $methods_matched);
                 } elseif (is_callable($callback)) {
-                    if (is_string($callback)) {
-                        $callback(
-                            $http_exception->getCode(),
-                            $this,
-                            $matched,
-                            $methods_matched,
-                            $http_exception
-                        );
-                    } else {
-                        call_user_func(
-                            $callback,
-                            $http_exception->getCode(),
-                            $this,
-                            $matched,
-                            $methods_matched,
-                            $http_exception
-                        );
-                    }
+                    call_user_func(
+                        $callback,
+                        $http_exception->getCode(),
+                        $this,
+                        $matched,
+                        $methods_matched,
+                        $http_exception
+                    );
                 }
             }
         }
@@ -1036,40 +1067,33 @@ class Klein
      * loop has handled all of the route callbacks and before the response
      * is sent
      *
-     * @param callable $callback            The callable function to execute in the after route chain
+     * @param callable $callback The callable function to execute in the after route chain
+     *
      * @return void
      */
-    public function afterDispatch($callback)
+    public function afterDispatch(callable $callback): void
     {
-        $this->after_filter_callbacks->enqueue($callback);
+        $this->afterFilterCallbacks->enqueue($callback);
     }
 
     /**
      * Runs through and executes the after dispatch callbacks
      *
      * @return void
+     * @throws Throwable
      */
-    protected function callAfterDispatchCallbacks()
+    private function callAfterDispatchCallbacks(): void
     {
         try {
-            foreach ($this->after_filter_callbacks as $callback) {
+            foreach ($this->afterFilterCallbacks as $callback) {
                 if (is_callable($callback)) {
-                    if (is_string($callback)) {
-                        $callback($this);
-
-                    } else {
-                        call_user_func($callback, $this);
-
-                    }
+                    call_user_func($callback, $this);
                 }
             }
-        } catch (Throwable $e) { // PHP 7 compatibility
-            $this->error($e);
-        } catch (Exception $e) { // TODO: Remove this catch block once PHP 5.x support is no longer necessary.
+        } catch (Throwable $e) {
             $this->error($e);
         }
     }
-
 
     /**
      * Method aliases
@@ -1078,24 +1102,25 @@ class Klein
     /**
      * Quick alias to skip the current callback/route method from executing
      *
-     * @throws DispatchHaltedException To halt/skip the current dispatch loop
      * @return void
+     * @throws DispatchHaltedException To halt/skip the current dispatch loop
      */
-    public function skipThis()
+    public function skipThis(): void
     {
-        throw new DispatchHaltedException(null, DispatchHaltedException::SKIP_THIS);
+        throw new DispatchHaltedException('', DispatchHaltedException::SKIP_THIS);
     }
 
     /**
      * Quick alias to skip the next callback/route method from executing
      *
      * @param int $num The number of next matches to skip
-     * @throws DispatchHaltedException To halt/skip the current dispatch loop
+     *
      * @return void
+     * @throws DispatchHaltedException To halt/skip the current dispatch loop
      */
-    public function skipNext($num = 1)
+    public function skipNext(int $num = 1): void
     {
-        $skip = new DispatchHaltedException(null, DispatchHaltedException::SKIP_NEXT);
+        $skip = new DispatchHaltedException('', DispatchHaltedException::SKIP_NEXT);
         $skip->setNumberOfSkips($num);
 
         throw $skip;
@@ -1104,22 +1129,24 @@ class Klein
     /**
      * Quick alias to stop the remaining callbacks/route methods from executing
      *
-     * @throws DispatchHaltedException To halt/skip the current dispatch loop
      * @return void
+     * @throws DispatchHaltedException To halt/skip the current dispatch loop
      */
-    public function skipRemaining()
+    public function skipRemaining(): void
     {
-        throw new DispatchHaltedException(null, DispatchHaltedException::SKIP_REMAINING);
+        throw new DispatchHaltedException('', DispatchHaltedException::SKIP_REMAINING);
     }
 
     /**
      * Alias to set a response code, lock the response, and halt the route matching/dispatching
      *
-     * @param int $code     Optional HTTP status code to send
-     * @throws DispatchHaltedException To halt/skip the current dispatch loop
+     * @param int|null $code Optional HTTP status code to send
+     *
      * @return void
+     * @throws DispatchHaltedException To halt/skip the current dispatch loop
+     * @throws HttpException
      */
-    public function abort($code = null)
+    public function abort(?int $code = null): void
     {
         if (null !== $code) {
             throw HttpException::createFromCode($code);
@@ -1131,115 +1158,121 @@ class Klein
     /**
      * OPTIONS alias for "respond()"
      *
-     * @see Klein::respond()
      * @param string $path
-     * @param callable $callback
+     * @param callable|null $callback
+     *
      * @return Route
+     * @throws InvalidCallableException
+     * @throws InvalidArgumentException
+     * @see Klein::respond()
      */
-    public function options($path = '*', $callback = null)
+    public function options(string $path = '*', ?callable $callback = null): Route
     {
-        // Options the arguments in a very loose format
-        extract(
-            $this->parseLooseArgumentOrder(func_get_args()),
-            EXTR_OVERWRITE
-        );
+        if (!is_callable($callback)) {
+            throw new InvalidCallableException(gettype($callback));
+        }
 
-        return $this->respond('OPTIONS', $path, $callback);
+        return $this->respond(HttpMethod::OPTIONS->name, $path, $callback);
     }
 
     /**
      * HEAD alias for "respond()"
      *
-     * @see Klein::respond()
      * @param string $path
-     * @param callable $callback
+     * @param callable|null $callback
+     *
      * @return Route
+     * @throws InvalidCallableException
+     * @throws InvalidArgumentException
+     * @see Klein::respond()
      */
-    public function head($path = '*', $callback = null)
+    public function head(string $path = '*', ?callable $callback = null): Route
     {
-        // Get the arguments in a very loose format
-        extract(
-            $this->parseLooseArgumentOrder(func_get_args()),
-            EXTR_OVERWRITE
-        );
+        if (!is_callable($callback)) {
+            throw new InvalidCallableException(gettype($callback));
+        }
 
-        return $this->respond('HEAD', $path, $callback);
+        return $this->respond(HttpMethod::HEAD->name, $path, $callback);
     }
 
     /**
      * GET alias for "respond()"
      *
-     * @see Klein::respond()
      * @param string $path
-     * @param callable $callback
+     * @param callable|null $callback
+     *
      * @return Route
+     * @throws InvalidCallableException
+     * @throws InvalidArgumentException
+     * @see Klein::respond()
      */
-    public function get($path = '*', $callback = null)
+    public function get(string $path = '*', ?callable $callback = null): Route
     {
-        // Get the arguments in a very loose format
-        extract(
-            $this->parseLooseArgumentOrder(func_get_args()),
-            EXTR_OVERWRITE
-        );
+        if (!is_callable($callback)) {
+            throw new InvalidCallableException(gettype($callback));
+        }
 
-        return $this->respond('GET', $path, $callback);
+        return $this->respond(HttpMethod::GET->name, $path, $callback);
     }
 
     /**
      * POST alias for "respond()"
      *
-     * @see Klein::respond()
      * @param string $path
-     * @param callable $callback
+     * @param callable|null $callback
+     *
      * @return Route
+     * @throws InvalidCallableException
+     * @throws InvalidArgumentException
+     * @see Klein::respond()
      */
-    public function post($path = '*', $callback = null)
+    public function post(string $path = '*', ?callable $callback = null): Route
     {
-        // Get the arguments in a very loose format
-        extract(
-            $this->parseLooseArgumentOrder(func_get_args()),
-            EXTR_OVERWRITE
-        );
+        if (!is_callable($callback)) {
+            throw new InvalidCallableException(gettype($callback));
+        }
 
-        return $this->respond('POST', $path, $callback);
+        return $this->respond(HttpMethod::POST->name, $path, $callback);
     }
 
     /**
      * PUT alias for "respond()"
      *
-     * @see Klein::respond()
      * @param string $path
-     * @param callable $callback
+     * @param callable|null $callback
+     *
      * @return Route
+     * @throws InvalidCallableException
+     * @throws InvalidArgumentException
+     * @see Klein::respond()
      */
-    public function put($path = '*', $callback = null)
+    public function put(string $path = '*', ?callable $callback = null): Route
     {
-        // Get the arguments in a very loose format
-        extract(
-            $this->parseLooseArgumentOrder(func_get_args()),
-            EXTR_OVERWRITE
-        );
+        if (!is_callable($callback)) {
+            throw new InvalidCallableException(gettype($callback));
+        }
 
-        return $this->respond('PUT', $path, $callback);
+        return $this->respond(HttpMethod::PUT->name, $path, $callback);
     }
 
     /**
      * DELETE alias for "respond()"
      *
-     * @see Klein::respond()
      * @param string $path
-     * @param callable $callback
+     * @param callable|null $callback
+     *
      * @return Route
+     * @throws InvalidCallableException
+     * @throws InvalidArgumentException
+     * @see Klein::respond()
      */
-    public function delete($path = '*', $callback = null)
+    public function delete(string $path = '*', ?callable $callback = null): Route
     {
-        // Get the arguments in a very loose format
-        extract(
-            $this->parseLooseArgumentOrder(func_get_args()),
-            EXTR_OVERWRITE
-        );
+        if (!is_callable($callback)) {
+            throw new InvalidCallableException(gettype($callback));
+        }
 
-        return $this->respond('DELETE', $path, $callback);
+        return $this->respond(HttpMethod::DELETE->name, $path, $callback);
     }
 
     /**
@@ -1248,19 +1281,21 @@ class Klein
      * PATCH was added to HTTP/1.1 in RFC5789
      *
      * @link http://tools.ietf.org/html/rfc5789
-     * @see Klein::respond()
+     * @see  Klein::respond()
+     *
      * @param string $path
-     * @param callable $callback
+     * @param callable|null $callback
+     *
      * @return Route
+     * @throws InvalidCallableException
+     * @throws InvalidArgumentException
      */
-    public function patch($path = '*', $callback = null)
+    public function patch(string $path = '*', ?callable $callback = null): Route
     {
-        // Get the arguments in a very loose format
-        extract(
-            $this->parseLooseArgumentOrder(func_get_args()),
-            EXTR_OVERWRITE
-        );
+        if (!is_callable($callback)) {
+            throw new InvalidCallableException(gettype($callback));
+        }
 
-        return $this->respond('PATCH', $path, $callback);
+        return $this->respond(HttpMethod::PATCH->name, $path, $callback);
     }
 }
